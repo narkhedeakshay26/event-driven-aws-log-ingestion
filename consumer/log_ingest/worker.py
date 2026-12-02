@@ -4,7 +4,8 @@ hand events to the sink, then delete the message.
 Delivery is at-least-once: a message is deleted only after every event from every
 object it references has been accepted by the sink. Anything that fails is left on
 the queue, becomes visible again after the visibility timeout, and goes to the
-dead-letter queue after the stack's maxReceiveCount.
+dead-letter queue after the stack's maxReceiveCount. While a batch is being worked on,
+a heartbeat keeps its messages invisible, so a slow file isn't handed out twice.
 """
 import gzip
 import json
@@ -19,6 +20,52 @@ from .parsers import PARSERS, infer
 
 log = logging.getLogger("log_ingest")
 MAX_OBJECT_BYTES = 512 * 1024 * 1024
+DEFAULT_VISIBILITY_TIMEOUT = 300     # the stack's queue setting
+
+
+class VisibilityHeartbeat:
+    """Extend the visibility of received messages until each is released, so a file
+    that takes longer than the visibility timeout isn't handed to another receiver.
+
+    Every timeout/2 seconds each pending message gets another `timeout` seconds. It is
+    best effort: a failed extension is logged, and at worst the message is redelivered
+    (delivery is at-least-once anyway).
+    """
+
+    def __init__(self, sqs, queue_url, timeout, name):
+        self.sqs, self.queue_url, self.timeout, self.name = sqs, queue_url, int(timeout), name
+        self._pending = {}                  # MessageId -> ReceiptHandle
+        self._lock = threading.Lock()       # held while extending, so release() waits for it
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name=f"heartbeat-{name}", daemon=True)
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        self._thread.join()
+
+    def track(self, messages):
+        with self._lock:
+            for m in messages:
+                self._pending[m["MessageId"]] = m["ReceiptHandle"]
+
+    def release(self, message):
+        """Stop extending this message. Safe to call more than once."""
+        with self._lock:
+            self._pending.pop(message["MessageId"], None)
+
+    def _run(self):
+        while not self._stop.wait(self.timeout / 2):
+            with self._lock:
+                for message_id, handle in list(self._pending.items()):
+                    try:
+                        self.sqs.change_message_visibility(QueueUrl=self.queue_url, ReceiptHandle=handle,
+                                                           VisibilityTimeout=self.timeout)
+                    except Exception as e:
+                        log.warning("[%s] couldn't extend visibility of %s: %s", self.name, message_id, e)
 
 
 class SkipMessage(Exception):
@@ -106,18 +153,26 @@ class SourceWorker:
         resp = sqs.receive_message(QueueUrl=self.source["queue_url"], MaxNumberOfMessages=10,
                                    WaitTimeSeconds=wait_seconds, AttributeNames=["ApproximateReceiveCount"])
         messages = resp.get("Messages", [])
-        for m in messages:
-            try:
-                self.stats["events"] += self.handle_message(s3, m)
-                sqs.delete_message(QueueUrl=self.source["queue_url"], ReceiptHandle=m["ReceiptHandle"])
-                self.stats["messages"] += 1
-            except SkipMessage as e:
-                self.stats["errors"] += 1
-                log.warning("[%s] left on queue (attempt %s): %s", self.name,
-                            m.get("Attributes", {}).get("ApproximateReceiveCount", "?"), e)
-            except Exception:
-                self.stats["errors"] += 1
-                log.exception("[%s] failed; message will be retried", self.name)
+        if not messages:
+            return 0
+        timeout = self.source.get("visibility_timeout", DEFAULT_VISIBILITY_TIMEOUT)
+        with VisibilityHeartbeat(sqs, self.source["queue_url"], timeout, self.name) as heartbeat:
+            heartbeat.track(messages)        # later messages in the batch wait their turn
+            for m in messages:
+                try:
+                    self.stats["events"] += self.handle_message(s3, m)
+                    heartbeat.release(m)     # stop extending before the delete
+                    sqs.delete_message(QueueUrl=self.source["queue_url"], ReceiptHandle=m["ReceiptHandle"])
+                    self.stats["messages"] += 1
+                except SkipMessage as e:
+                    self.stats["errors"] += 1
+                    log.warning("[%s] left on queue (attempt %s): %s", self.name,
+                                m.get("Attributes", {}).get("ApproximateReceiveCount", "?"), e)
+                except Exception:
+                    self.stats["errors"] += 1
+                    log.exception("[%s] failed; message will be retried", self.name)
+                finally:
+                    heartbeat.release(m)
         return len(messages)
 
     def run(self, once=False):

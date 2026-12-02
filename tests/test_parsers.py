@@ -55,6 +55,10 @@ def test_infer_from_aws_key_layout():
     assert infer("b", f"{a}/CloudTrail-Digest/us-east-1/x.json.gz") == "cloudtrail"
     assert infer("b", f"vpc/{a}/vpcflowlogs/us-east-1/2026/01/01/x.log.gz") == "vpc_flow"
     assert infer("b", f"web/{a}/elasticloadbalancing/us-east-1/2026/01/01/x.log.gz") == "alb"
+    elb = f"web/{a}/elasticloadbalancing/us-east-1/2026/01/01/123456789012_elasticloadbalancing_us-east-1"
+    assert infer("b", f"{elb}_app.my-alb.1a2b3c4d5e6f7a8b_20260101T0005Z_198.51.100.7_x.log.gz") == "alb"
+    assert infer("b", f"{elb}_net.my-nlb.1a2b3c4d5e6f7a8b_20260101T0005Z_x.log.gz") == "text"   # NLB, same folder
+    assert infer("b", f"my_net.logs/{a}/elasticloadbalancing/us-east-1/2026/01/01/x_app.web.1_y.log.gz") == "alb"
     assert infer("b", f"{a}/WAFLogs/us-east-1/acl/2026/x.log.gz") == "waf"
     assert infer("aws-waf-logs-acme", "2026/01/01/x.gz") == "waf"
     assert infer("b", f"{a}/Config/us-east-1/2026/1/1/ConfigHistory/x.json.gz") == "aws_config"

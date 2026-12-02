@@ -3,6 +3,7 @@ stack wiring (custom resource) -> real S3 upload -> S3 event -> consumer -> sink
 import gzip
 import importlib
 import json
+import time
 from urllib.parse import quote_plus
 
 import boto3
@@ -12,7 +13,7 @@ from moto import mock_aws
 from conftest import REGION
 from log_ingest.aws import SourceSession
 from log_ingest.sinks import FileSink
-from log_ingest.worker import SourceWorker
+from log_ingest.worker import SourceWorker, VisibilityHeartbeat
 
 
 def s3_event(bucket, key, size=100):
@@ -88,6 +89,44 @@ def test_sink_failure_leaves_message_on_queue(aws, tmp_path):
     w.sink.write = boom
     w.poll_once(wait_seconds=1)
     assert counts(sqs, url) == (0, 1)
+
+
+def test_heartbeat_keeps_slow_message_invisible(aws, tmp_path):
+    """A file that takes longer than the visibility timeout must not reappear mid-processing."""
+    s3, sqs, url = aws
+    sqs.set_queue_attributes(QueueUrl=url, Attributes={"VisibilityTimeout": "2"})
+    s3.put_object(Bucket="trail-logs", Key="k.json", Body=b'{"Records":[{"a":1}]}')
+    sqs.send_message(QueueUrl=url, MessageBody=s3_event("trail-logs", "k.json"))
+    w = make_worker(url, tmp_path)
+    w.source["visibility_timeout"] = 2           # extended every 1 s, by 2 s
+    seen = []
+
+    def slow(events):
+        time.sleep(3)                            # longer than the 2 s timeout
+        seen.append(counts(sqs, url))
+    w.sink.write = slow
+    w.poll_once(wait_seconds=1)
+    assert seen == [(0, 1)]                      # still in flight, not handed out again
+    assert counts(sqs, url) == (0, 0)            # and deleted once done
+    assert w.stats["messages"] == 1
+
+
+def test_heartbeat_errors_are_logged_not_raised(caplog):
+    class BrokenSqs:
+        calls = 0
+
+        def change_message_visibility(self, **kw):
+            BrokenSqs.calls += 1
+            raise RuntimeError("throttled")
+    msg = {"MessageId": "m1", "ReceiptHandle": "r1"}
+    with VisibilityHeartbeat(BrokenSqs(), "https://q", 2, "acme") as hb:
+        hb.track([msg])
+        time.sleep(1.3)
+        hb.release(msg)
+        calls = BrokenSqs.calls
+        time.sleep(1.2)
+    assert calls >= 1 and BrokenSqs.calls == calls   # nothing extended after release
+    assert "couldn't extend visibility" in caplog.text
 
 
 def test_assumes_cross_account_role(aws, tmp_path):

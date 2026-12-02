@@ -10,8 +10,8 @@ automation does, and how to check it by hand.
 |---|---|---|
 | CloudTrail | Yes (a trail always writes to S3) | `cloudtrail` (`/CloudTrail/`) |
 | VPC Flow Logs | Yes, with the S3 destination | `vpc_flow` (`/vpcflowlogs/`) |
-| ALB access logs | Yes | `alb` (`/elasticloadbalancing/`) |
-| NLB access logs (TLS listeners) | Yes | `text` (fields differ from ALB, add a parser if you need them split) |
+| ALB access logs | Yes | `alb` (`/elasticloadbalancing/`, file name contains `_app.`) |
+| NLB access logs (TLS listeners) | Yes | `text` (`/elasticloadbalancing/`, file name contains `_net.`; fields differ from ALB, add a parser if you need them split) |
 | WAF (regional and CloudFront) | Yes, to a bucket named `aws-waf-logs-*` | `waf` (`/WAFLogs/` or bucket name) |
 | AWS Config | Yes | `aws_config` (`/Config/`) |
 | Route 53 Resolver query logs | Yes | `jsonl` |

@@ -85,7 +85,7 @@ KEY_PATTERNS = [
     ("/CloudTrail-Insight/", "cloudtrail"),
     ("/CloudTrail/", "cloudtrail"),
     ("/vpcflowlogs/", "vpc_flow"),
-    ("/elasticloadbalancing/", "alb"),
+    ("/elasticloadbalancing/", "alb"),         # NLB files share this folder, see infer()
     ("/WAFLogs/", "waf"),
     ("/Config/", "aws_config"),
 ]
@@ -96,6 +96,10 @@ def infer(bucket, key):
     path = "/" + key
     for marker, kind in KEY_PATTERNS:
         if marker in path:
+            # ALB and NLB write to the same folder; the file name says which:
+            # <account>_elasticloadbalancing_<region>_app.<lb>... (ALB) or ..._net.<lb>... (NLB).
+            if kind == "alb" and "_net." in path.rsplit("/", 1)[-1]:
+                return "text"
             return kind
     if bucket.startswith("aws-waf-logs-"):
         return "waf"

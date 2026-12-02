@@ -48,7 +48,9 @@ flowchart LR
 
 On the consumer side nothing needs to change when buckets change: with `buckets: auto`
 it detects each object's log type from the key (`/CloudTrail/`, `/vpcflowlogs/`,
-`/elasticloadbalancing/`, `/WAFLogs/`, `/Config/`). An object it can't classify isn't
+`/elasticloadbalancing/`, `/WAFLogs/`, `/Config/`). ALB and NLB share the
+`/elasticloadbalancing/` folder, so the file name decides: `_app.` files go to the `alb`
+parser and `_net.` (NLB) files to `text`. An object it can't classify isn't
 guessed: it's left on the queue, retries, and lands in the DLQ with a warning naming the
 key.
 
@@ -100,3 +102,10 @@ The fix is to narrow one prefix, or fan out through EventBridge or SNS.
 **At-least-once, not exactly-once.** A crash after the sink accepts a batch, but before the
 delete, redelivers that object. De-duplicate downstream on `(s3.bucket, s3.key)` plus
 event position, or on a natural ID such as CloudTrail's `eventID`.
+
+**Visibility heartbeat.** While a batch is being processed, a small thread extends the
+visibility of every message not yet finished (every `visibility_timeout / 2`, by
+`visibility_timeout`), so a file that takes longer than the queue's timeout isn't handed
+to a second consumer. It stops for each message before the delete, or when processing
+fails, so a failed message becomes visible again on schedule. It is best effort: a failed
+extension is logged, and the worst case is the redelivery that at-least-once already allows.

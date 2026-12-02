@@ -104,7 +104,7 @@ docker run --rm -v "$PWD/config:/config" -e EXTERNAL_ID_ACME log-ingest
 | `tools/onboard.py` | Per-customer quick-create link, ExternalId and consumer config entry |
 | `tools/build_template.py` | Embeds the Lambda into the template and bakes in your consumer principal |
 | `docs/onboarding-builder/` | Browser-only onboarding builder page (open `index.html`) |
-| `tests/` | 56 tests against a simulated AWS account (moto), including the code embedded in the template |
+| `tests/` | 59 tests against a simulated AWS account (moto), including the code embedded in the template |
 | `docs/` | [Architecture](docs/ARCHITECTURE.md) · [Onboarding](docs/ONBOARDING.md) · [Log sources](docs/LOG-SOURCES.md) · [Operations](docs/OPERATIONS.md) |
 
 ## Design highlights
@@ -127,6 +127,8 @@ docker run --rm -v "$PWD/config:/config" -e EXTERNAL_ID_ACME log-ingest
   rescan knows what to unwire without a database.
 - **At-least-once delivery.** A message is deleted only after the sink accepts every
   event. Failures retry, then land in a dead-letter queue that holds them for 14 days.
+  While a file is being processed, a heartbeat keeps extending its message's visibility,
+  so a slow file isn't picked up a second time.
 - **The code AWS runs is the code that's tested.** The Lambda is embedded in the template
   as-is, and every Lambda test also runs against that embedded copy.
 

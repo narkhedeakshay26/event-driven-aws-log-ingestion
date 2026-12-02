@@ -35,5 +35,6 @@ sources:
     auth:
       external_id: ${EXTERNAL_ID_GLOBEX}
     default_parser: jsonl
+    # visibility_timeout: 300  # seconds; match the queue's VisibilityTimeout if you change it
     # buckets:                 # instead of auto-detection
     #   globex-firehose-logs: jsonl

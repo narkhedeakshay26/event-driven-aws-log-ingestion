@@ -66,5 +66,7 @@ added. Delete their entry from `sources.yaml`.
   low-volume sources fit in one small container.
 - **One busy source:** run more replicas with the same config. SQS hands each message to
   one receiver at a time, so they share the work without coordinating.
-- **Large objects:** the visibility timeout (300 s) must exceed the time to fetch and
-  parse the largest file. Raise it in the template if needed.
+- **Large objects:** the consumer extends each in-flight message's visibility while it
+  works (every half of the 300 s timeout), so a slow file isn't processed twice. If you
+  change `VisibilityTimeout` in the template, set the same `visibility_timeout` on the
+  source in `sources.yaml` so the heartbeat keeps pace.

@@ -36,6 +36,7 @@ def test_missing_env_var_is_an_error(tmp_path, monkeypatch):
     (("cloudtrail}", "nope}"), "unknown parser"),
     (('external_id: "${EXT}"', "x: 1"), "needs an external_id"),
     (("region: us-east-1", "region: ''"), "'region' is required"),
+    (("buckets: {b1: cloudtrail}", "buckets: {b1: cloudtrail}\n    visibility_timeout: 0"), "visibility_timeout"),
 ])
 def test_validation_errors(tmp_path, monkeypatch, change, msg):
     monkeypatch.setenv("EXT", "x")

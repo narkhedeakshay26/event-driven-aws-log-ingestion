@@ -71,6 +71,9 @@ def validate(cfg):
         default = s.get("default_parser")
         if default and default not in PARSERS:
             raise ValueError(f"{where}: unknown default_parser {default!r}")
+        vt = s.get("visibility_timeout")
+        if vt is not None and (not isinstance(vt, int) or isinstance(vt, bool) or not 2 <= vt <= 43200):
+            raise ValueError(f"{where}: visibility_timeout must be whole seconds between 2 and 43200")
     return cfg
 
 
